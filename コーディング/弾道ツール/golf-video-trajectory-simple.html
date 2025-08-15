@@ -1,0 +1,604 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>ゴルフ動画弾道描画ツール（シンプル版）</title>
+    <style>
+        body {
+            margin: 0;
+            padding: 20px;
+            font-family: Arial, sans-serif;
+            background: linear-gradient(to bottom, #2c3e50 0%, #3498db 100%);
+            color: white;
+            min-height: 100vh;
+        }
+
+        .container {
+            max-width: 1400px;
+            margin: 0 auto;
+        }
+
+        h1 {
+            text-align: center;
+            color: #ecf0f1;
+            margin-bottom: 20px;
+        }
+
+        .upload-section {
+            background: rgba(255, 255, 255, 0.1);
+            padding: 20px;
+            border-radius: 10px;
+            margin-bottom: 20px;
+            text-align: center;
+            border: 2px dashed #3498db;
+        }
+
+        .video-container {
+            position: relative;
+            background: rgba(0, 0, 0, 0.8);
+            border-radius: 10px;
+            padding: 20px;
+            margin-bottom: 20px;
+            display: none;
+        }
+
+        canvas {
+            border: 2px solid #34495e;
+            border-radius: 5px;
+            cursor: crosshair;
+            max-width: 100%;
+            height: auto;
+            display: block;
+            margin: 0 auto;
+            pointer-events: auto;
+            user-select: none;
+            -webkit-user-select: none;
+            -moz-user-select: none;
+            -ms-user-select: none;
+        }
+
+        .controls {
+            margin-top: 20px;
+            text-align: center;
+            background: rgba(255, 255, 255, 0.1);
+            padding: 15px;
+            border-radius: 5px;
+        }
+
+        button {
+            background: #27ae60;
+            color: white;
+            border: none;
+            padding: 10px 15px;
+            border-radius: 5px;
+            cursor: pointer;
+            font-size: 14px;
+            transition: background 0.3s;
+            margin: 5px;
+        }
+
+        button:hover {
+            background: #229954;
+        }
+
+        button:disabled {
+            background: #7f8c8d;
+            cursor: not-allowed;
+        }
+
+        .upload-btn {
+            background: #3498db;
+            color: white;
+            padding: 15px 30px;
+            border: none;
+            border-radius: 5px;
+            cursor: pointer;
+            font-size: 16px;
+        }
+
+        .status {
+            text-align: center;
+            padding: 10px;
+            margin: 10px 0;
+            border-radius: 5px;
+            background: rgba(52, 152, 219, 0.3);
+        }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <h1>🏌️ ゴルフ動画弾道描画ツール（シンプル版）</h1>
+        
+        <div class="upload-section" id="uploadSection">
+            <h3>📹 動画をアップロードしてください</h3>
+            <input type="file" id="videoInput" accept="video/*" style="display: none;">
+            <button class="upload-btn" onclick="document.getElementById('videoInput').click()">📁 動画ファイルを選択</button>
+        </div>
+
+        <div class="video-container" id="videoContainer">
+            <canvas id="videoCanvas"></canvas>
+            
+            <div class="controls">
+                <div class="status" id="statusPanel">
+                    📍 動画上をクリックして弾道の始点を設定してください
+                </div>
+                
+                <div id="trajectoryListPanel" style="display: none; margin-top: 15px; padding: 10px; background: rgba(255,255,255,0.1); border-radius: 5px;">
+                    <h4>🎯 保存された弾道:</h4>
+                    <div id="trajectoryList"></div>
+                </div>
+                
+                <button id="newTrajectoryBtn">➕ 新しい弾道を作成</button>
+                <button id="resetBtn">🔄 現在の弾道をリセット</button>
+                <button id="clearAllBtn">🗑️ 全てクリア</button>
+                <!-- アニメーションボタンは自動化されたので非表示 -->
+            </div>
+        </div>
+    </div>
+
+    <script>
+        class SimpleGolfTool {
+            constructor() {
+                this.canvas = document.getElementById('videoCanvas');
+                this.ctx = this.canvas.getContext('2d');
+                this.video = document.createElement('video');
+                
+                // 複数弾道管理
+                this.currentTrajectory = {
+                    startPoint: null,
+                    endPoint: null,
+                    trajectoryPoints: [],
+                    color: '#ff4757',
+                    id: null
+                };
+                this.savedTrajectories = [];
+                this.clickCount = 0;
+                this.isAnimating = false;
+                this.animationProgress = 0;
+                this.animationId = null;
+                this.lastClickTime = 0;
+                this.isCreatingNew = false;
+                
+                this.init();
+            }
+
+            init() {
+                // ファイル入力
+                document.getElementById('videoInput').addEventListener('change', (e) => {
+                    const file = e.target.files[0];
+                    if (file && file.type.startsWith('video/')) {
+                        this.loadVideo(file);
+                    }
+                });
+                
+                // より確実なクリック検知のため複数のイベントを使用
+                console.log('Adding event listeners to canvas');
+                
+                // クリックイベント（複数種類で確実に捕捉）
+                this.canvas.addEventListener('click', (e) => {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    console.log('Canvas CLICK event:', e);
+                    this.handleClick(e);
+                });
+                
+                this.canvas.addEventListener('mousedown', (e) => {
+                    e.preventDefault();
+                    console.log('Canvas MOUSEDOWN event');
+                });
+                
+                this.canvas.addEventListener('mouseup', (e) => {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    console.log('Canvas MOUSEUP event:', e);
+                    this.handleClick(e);  // mouseupでもクリック処理を実行
+                });
+                
+                // タッチデバイス対応
+                this.canvas.addEventListener('touchend', (e) => {
+                    e.preventDefault();
+                    console.log('Canvas TOUCHEND event:', e);
+                    if (e.changedTouches.length > 0) {
+                        const touch = e.changedTouches[0];
+                        const mouseEvent = {
+                            clientX: touch.clientX,
+                            clientY: touch.clientY
+                        };
+                        this.handleClick(mouseEvent);
+                    }
+                });
+                
+                // ボタン
+                document.getElementById('newTrajectoryBtn').addEventListener('click', () => this.createNewTrajectory());
+                document.getElementById('resetBtn').addEventListener('click', () => this.resetCurrent());
+                document.getElementById('clearAllBtn').addEventListener('click', () => this.clearAll());
+                // アニメーションボタンは自動化されたのでイベントリスナー不要
+                
+                // 動画イベント
+                this.video.addEventListener('loadedmetadata', () => this.onVideoLoaded());
+                // timeupdate を一時的に無効化してテスト
+                // this.video.addEventListener('timeupdate', () => this.drawFrame());
+                this.video.muted = true;
+                
+                // 代わりにrequestAnimationFrameで手動更新
+                this.startDrawLoop();
+            }
+            
+            loadVideo(file) {
+                const url = URL.createObjectURL(file);
+                this.video.src = url;
+                this.video.load();
+                this.updateStatus('動画を読み込み中...');
+            }
+            
+            onVideoLoaded() {
+                // キャンバスサイズ調整
+                const maxWidth = 1000;
+                const maxHeight = 600;
+                
+                let canvasWidth = this.video.videoWidth;
+                let canvasHeight = this.video.videoHeight;
+                
+                if (canvasWidth > maxWidth) {
+                    canvasHeight = (canvasHeight * maxWidth) / canvasWidth;
+                    canvasWidth = maxWidth;
+                }
+                
+                if (canvasHeight > maxHeight) {
+                    canvasWidth = (canvasWidth * maxHeight) / canvasHeight;
+                    canvasHeight = maxHeight;
+                }
+                
+                this.canvas.width = canvasWidth;
+                this.canvas.height = canvasHeight;
+                
+                // キャンバスのクリック処理を確実にする
+                this.canvas.style.pointerEvents = 'auto';
+                this.canvas.style.zIndex = '10';
+                this.canvas.style.position = 'relative';
+                
+                // UI表示
+                document.getElementById('uploadSection').style.display = 'none';
+                document.getElementById('videoContainer').style.display = 'block';
+                
+                this.video.play();
+                this.updateStatus('動画読み込み完了！弾道の始点をクリックしてください');
+                this.drawFrame();
+            }
+            
+            startDrawLoop() {
+                const draw = () => {
+                    this.drawFrame();
+                    requestAnimationFrame(draw);
+                };
+                requestAnimationFrame(draw);
+            }
+            
+            handleClick(event) {
+                const now = Date.now();
+                if (now - this.lastClickTime < 200) {  // 200ms以内の重複クリックを無視
+                    console.log('Duplicate click ignored');
+                    return;
+                }
+                this.lastClickTime = now;
+                
+                console.log('=== CLICK EVENT START ===');
+                console.log('isAnimating:', this.isAnimating);
+                console.log('clickCount:', this.clickCount);
+                console.log('Event:', event);
+                console.log('startPoint:', this.startPoint);
+                console.log('endPoint:', this.endPoint);
+                
+                if (this.isAnimating) {
+                    console.log('Animation in progress, ignoring click');
+                    return;
+                }
+                
+                const rect = this.canvas.getBoundingClientRect();
+                const x = (event.clientX - rect.left) * (this.canvas.width / rect.width);
+                const y = (event.clientY - rect.top) * (this.canvas.height / rect.height);
+
+                console.log('Click coordinates:', x, y);
+                console.log('Canvas rect:', rect);
+                console.log('Canvas size:', this.canvas.width, this.canvas.height);
+
+                // 現在の弾道作成状態に応じて処理
+                if (!this.currentTrajectory.startPoint) {
+                    console.log('Setting START POINT');
+                    this.currentTrajectory.startPoint = { x, y };
+                    this.clickCount = 1;
+                    this.updateStatus('始点設定完了！終点をクリックしてください');
+                    console.log('Start point set:', this.currentTrajectory.startPoint);
+                } else if (!this.currentTrajectory.endPoint) {
+                    console.log('Setting END POINT');
+                    this.currentTrajectory.endPoint = { x, y };
+                    this.clickCount = 2;
+                    console.log('End point set:', this.currentTrajectory.endPoint);
+                    
+                    this.calculateCurrentTrajectory();
+                    this.saveCurrentTrajectory();
+                    // 自動でアニメーション開始
+                    this.startAnimation();
+                    this.updateStatus('弾道を保存しアニメーションを開始しました！');
+                    console.log('Trajectory calculated and saved');
+                } else {
+                    console.log('Current trajectory complete, need to create new one');
+                    this.updateStatus('新しい弾道を作成するには「新しい弾道を作成」ボタンを押してください');
+                }
+                
+                console.log('=== CALLING drawFrame ===');
+                this.drawFrame();
+                console.log('=== CLICK EVENT END ===');
+            }
+            
+            calculateCurrentTrajectory() {
+                if (!this.currentTrajectory.startPoint || !this.currentTrajectory.endPoint) return;
+                
+                const steps = 100;
+                this.currentTrajectory.trajectoryPoints = [];
+                
+                // シンプルな放物線計算
+                const maxHeight = Math.min(this.currentTrajectory.startPoint.y, this.currentTrajectory.endPoint.y) - 80;
+                
+                for (let i = 0; i <= steps; i++) {
+                    const t = i / steps;
+                    const x = this.currentTrajectory.startPoint.x + (this.currentTrajectory.endPoint.x - this.currentTrajectory.startPoint.x) * t;
+                    
+                    let y;
+                    if (t <= 0.5) {
+                        const localT = t * 2;
+                        y = this.currentTrajectory.startPoint.y + (maxHeight - this.currentTrajectory.startPoint.y) * (1 - Math.pow(1 - localT, 2));
+                    } else {
+                        const localT = (t - 0.5) * 2;
+                        y = maxHeight + (this.currentTrajectory.endPoint.y - maxHeight) * Math.pow(localT, 2);
+                    }
+                    
+                    this.currentTrajectory.trajectoryPoints.push({ x, y });
+                }
+                
+                console.log('Calculated trajectory points:', this.currentTrajectory.trajectoryPoints.length);
+            }
+            
+            drawFrame() {
+                if (!this.video.videoWidth) {
+                    return;
+                }
+                
+                // 動画フレーム描画
+                this.ctx.clearRect(0, 0, this.canvas.width, this.canvas.height);
+                this.ctx.drawImage(this.video, 0, 0, this.canvas.width, this.canvas.height);
+                
+                // 保存された弾道を全て描画
+                this.drawAllSavedTrajectories();
+                
+                // 始点と終点の点は表示しない
+                
+                // 現在の弾道を描画
+                if (this.currentTrajectory.trajectoryPoints.length > 0) {
+                    this.drawCurrentTrajectory();
+                }
+            }
+            
+            
+            
+            animate() {
+                this.animationProgress += 0.008; // 4-6秒のアニメーション速度（約125フレームで完了）
+                
+                if (this.animationProgress >= 1) {
+                    this.animationProgress = 1;
+                    this.isAnimating = false;
+                    document.getElementById('animateBtn').disabled = false;
+                    document.getElementById('animateBtn').textContent = '🎯 弾道アニメーション開始';
+                    this.updateStatus('アニメーション完了！');
+                } else {
+                    this.animationId = requestAnimationFrame(() => this.animate());
+                }
+                
+                this.drawFrame();
+            }
+            
+            reset() {
+                this.startPoint = null;
+                this.endPoint = null;
+                this.trajectoryPoints = [];
+                this.clickCount = 0;
+                this.isAnimating = false;
+                this.animationProgress = 0;
+                
+                if (this.animationId) {
+                    cancelAnimationFrame(this.animationId);
+                }
+                
+                document.getElementById('animateBtn').disabled = true;
+                document.getElementById('animateBtn').textContent = '🎯 弾道アニメーション開始';
+                this.updateStatus('リセットしました。始点をクリックしてください');
+                this.drawFrame();
+            }
+            
+            drawAllSavedTrajectories() {
+                this.savedTrajectories.forEach(trajectory => {
+                    if (trajectory.trajectoryPoints.length > 0) {
+                        this.drawSavedTrajectory(trajectory);
+                    }
+                });
+            }
+            
+            drawSavedTrajectory(trajectory) {
+                // 影を描画
+                this.ctx.strokeStyle = 'rgba(0, 0, 0, 0.4)';
+                this.ctx.lineWidth = 3;
+                this.ctx.lineCap = 'round';
+                
+                this.ctx.beginPath();
+                this.ctx.moveTo(trajectory.startPoint.x, trajectory.startPoint.y);
+                this.ctx.lineTo(trajectory.endPoint.x, trajectory.endPoint.y);
+                this.ctx.stroke();
+                
+                // 弾道線を描画
+                this.ctx.strokeStyle = trajectory.color;
+                this.ctx.lineWidth = 4;
+                this.ctx.lineCap = 'round';
+                
+                this.ctx.beginPath();
+                this.ctx.moveTo(trajectory.trajectoryPoints[0].x, trajectory.trajectoryPoints[0].y);
+                
+                for (let i = 1; i < trajectory.trajectoryPoints.length; i++) {
+                    this.ctx.lineTo(trajectory.trajectoryPoints[i].x, trajectory.trajectoryPoints[i].y);
+                }
+                
+                this.ctx.stroke();
+            }
+            
+            drawCurrentTrajectory() {
+                const pointsToShow = this.isAnimating 
+                    ? Math.floor(this.currentTrajectory.trajectoryPoints.length * this.animationProgress)
+                    : this.currentTrajectory.trajectoryPoints.length;
+                
+                if (pointsToShow < 2) return;
+                
+                // 影を描画
+                if (this.currentTrajectory.startPoint && this.currentTrajectory.endPoint) {
+                    this.ctx.strokeStyle = 'rgba(0, 0, 0, 0.4)';
+                    this.ctx.lineWidth = 3;
+                    this.ctx.lineCap = 'round';
+                    
+                    const progress = this.isAnimating ? this.animationProgress : 1;
+                    const currentEndX = this.currentTrajectory.startPoint.x + (this.currentTrajectory.endPoint.x - this.currentTrajectory.startPoint.x) * progress;
+                    const currentEndY = this.currentTrajectory.startPoint.y + (this.currentTrajectory.endPoint.y - this.currentTrajectory.startPoint.y) * progress;
+                    
+                    this.ctx.beginPath();
+                    this.ctx.moveTo(this.currentTrajectory.startPoint.x, this.currentTrajectory.startPoint.y);
+                    this.ctx.lineTo(currentEndX, currentEndY);
+                    this.ctx.stroke();
+                }
+                
+                // 弾道線を描画
+                this.ctx.strokeStyle = this.currentTrajectory.color;
+                this.ctx.lineWidth = 6;
+                this.ctx.lineCap = 'round';
+                
+                this.ctx.beginPath();
+                this.ctx.moveTo(this.currentTrajectory.trajectoryPoints[0].x, this.currentTrajectory.trajectoryPoints[0].y);
+                
+                for (let i = 1; i < pointsToShow; i++) {
+                    this.ctx.lineTo(this.currentTrajectory.trajectoryPoints[i].x, this.currentTrajectory.trajectoryPoints[i].y);
+                }
+                
+                this.ctx.stroke();
+            }
+            
+            createNewTrajectory() {
+                this.currentTrajectory = {
+                    startPoint: null,
+                    endPoint: null,
+                    trajectoryPoints: [],
+                    color: this.getRandomColor(),
+                    id: Date.now()
+                };
+                this.clickCount = 0;
+                this.isAnimating = false;
+                this.animationProgress = 0;
+                document.getElementById('animateBtn').disabled = true;
+                this.updateStatus('新しい弾道を作成中。始点をクリックしてください');
+            }
+            
+            saveCurrentTrajectory() {
+                if (this.currentTrajectory.startPoint && this.currentTrajectory.endPoint && this.currentTrajectory.trajectoryPoints.length > 0) {
+                    this.savedTrajectories.push({...this.currentTrajectory});
+                    this.updateTrajectoryList();
+                }
+            }
+            
+            getRandomColor() {
+                const colors = ['#ff4757', '#ffa502', '#2ed573', '#1e90ff', '#5742d0', '#f368e0'];
+                return colors[Math.floor(Math.random() * colors.length)];
+            }
+            
+            resetCurrent() {
+                this.currentTrajectory = {
+                    startPoint: null,
+                    endPoint: null,
+                    trajectoryPoints: [],
+                    color: '#ff4757',
+                    id: null
+                };
+                this.clickCount = 0;
+                this.isAnimating = false;
+                this.animationProgress = 0;
+                
+                if (this.animationId) {
+                    cancelAnimationFrame(this.animationId);
+                }
+                
+                document.getElementById('animateBtn').disabled = true;
+                document.getElementById('animateBtn').textContent = '🎯 弾道アニメーション開始';
+                this.updateStatus('現在の弾道をリセットしました。始点をクリックしてください');
+                this.drawFrame();
+            }
+            
+            clearAll() {
+                this.savedTrajectories = [];
+                this.resetCurrent();
+                this.updateTrajectoryList();
+                this.updateStatus('全ての弾道をクリアしました');
+                this.drawFrame();
+            }
+            
+            updateTrajectoryList() {
+                const listPanel = document.getElementById('trajectoryListPanel');
+                const listContainer = document.getElementById('trajectoryList');
+                
+                if (this.savedTrajectories.length === 0) {
+                    listPanel.style.display = 'none';
+                    return;
+                }
+                
+                listPanel.style.display = 'block';
+                listContainer.innerHTML = '';
+                
+                this.savedTrajectories.forEach((trajectory, index) => {
+                    const item = document.createElement('div');
+                    item.style.cssText = 'display: flex; justify-content: space-between; align-items: center; padding: 5px; margin: 3px 0; background: rgba(255,255,255,0.1); border-radius: 3px;';
+                    item.innerHTML = `
+                        <span style="color: ${trajectory.color}">■ 弾道 ${index + 1}</span>
+                        <button onclick="golfTool.deleteTrajectory(${trajectory.id})" style="padding: 2px 6px; font-size: 10px; background: #e74c3c;">削除</button>
+                    `;
+                    listContainer.appendChild(item);
+                });
+            }
+            
+            deleteTrajectory(id) {
+                this.savedTrajectories = this.savedTrajectories.filter(t => t.id !== id);
+                this.updateTrajectoryList();
+                this.updateStatus('弾道を削除しました');
+                this.drawFrame();
+            }
+            
+            startAnimation() {
+                if (this.isAnimating || this.currentTrajectory.trajectoryPoints.length === 0) return;
+                
+                this.isAnimating = true;
+                this.animationProgress = 0;
+                document.getElementById('animateBtn').disabled = true;
+                document.getElementById('animateBtn').textContent = '🎯 アニメーション中...';
+                
+                this.animate();
+            }
+
+            updateStatus(message) {
+                document.getElementById('statusPanel').textContent = message;
+                console.log('Status:', message); // デバッグ用
+            }
+        }
+
+        // グローバル変数（削除ボタンからアクセスするため）
+        let golfTool;
+
+        // アプリケーション初期化
+        document.addEventListener('DOMContentLoaded', () => {
+            golfTool = new SimpleGolfTool();
+        });
+    </script>
+</body>
+</html>

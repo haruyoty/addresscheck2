@@ -1,0 +1,338 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>ゴルフ弾道表示ツール</title>
+    <style>
+        body {
+            margin: 0;
+            padding: 20px;
+            font-family: Arial, sans-serif;
+            background: linear-gradient(to bottom, #87CEEB 0%, #98FB98 100%);
+            height: 100vh;
+        }
+
+        .container {
+            max-width: 1200px;
+            margin: 0 auto;
+        }
+
+        h1 {
+            text-align: center;
+            color: #2F4F4F;
+            margin-bottom: 20px;
+        }
+
+        .instructions {
+            background: rgba(255, 255, 255, 0.8);
+            padding: 15px;
+            border-radius: 10px;
+            margin-bottom: 20px;
+            text-align: center;
+        }
+
+        .canvas-container {
+            position: relative;
+            background: rgba(255, 255, 255, 0.9);
+            border-radius: 10px;
+            padding: 20px;
+            box-shadow: 0 4px 6px rgba(0, 0, 0, 0.1);
+        }
+
+        canvas {
+            border: 2px solid #2F4F4F;
+            border-radius: 5px;
+            cursor: crosshair;
+            display: block;
+            margin: 0 auto;
+        }
+
+        .controls {
+            margin-top: 15px;
+            text-align: center;
+        }
+
+        button {
+            background: #4CAF50;
+            color: white;
+            border: none;
+            padding: 10px 20px;
+            border-radius: 5px;
+            cursor: pointer;
+            margin: 0 5px;
+            font-size: 14px;
+        }
+
+        button:hover {
+            background: #45a049;
+        }
+
+        button:disabled {
+            background: #cccccc;
+            cursor: not-allowed;
+        }
+
+        .info {
+            margin-top: 10px;
+            padding: 10px;
+            background: rgba(255, 255, 255, 0.7);
+            border-radius: 5px;
+            font-size: 14px;
+        }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <h1>🏌️ ゴルフ弾道表示ツール</h1>
+        
+        <div class="instructions">
+            <p>📍 <strong>使い方:</strong> キャンバス上をクリックして始点と着地点を設定してください。2点目をクリックすると弾道が表示されます。</p>
+        </div>
+
+        <div class="canvas-container">
+            <canvas id="trajectoryCanvas" width="800" height="400"></canvas>
+            
+            <div class="controls">
+                <button id="clearBtn">🗑️ クリア</button>
+                <button id="resetBtn">🔄 リセット</button>
+            </div>
+            
+            <div class="info" id="infoPanel">
+                <div>📊 <strong>弾道情報:</strong> 始点と着地点を設定してください</div>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        class GolfTrajectoryTool {
+            constructor() {
+                this.canvas = document.getElementById('trajectoryCanvas');
+                this.ctx = this.canvas.getContext('2d');
+                this.startPoint = null;
+                this.endPoint = null;
+                this.clickCount = 0;
+                
+                this.init();
+            }
+
+            init() {
+                // イベントリスナーの設定
+                this.canvas.addEventListener('click', (e) => this.handleCanvasClick(e));
+                document.getElementById('clearBtn').addEventListener('click', () => this.clearTrajectory());
+                document.getElementById('resetBtn').addEventListener('click', () => this.reset());
+                
+                // 初期描画
+                this.drawBackground();
+                this.updateInfo();
+            }
+
+            handleCanvasClick(event) {
+                const rect = this.canvas.getBoundingClientRect();
+                const x = event.clientX - rect.left;
+                const y = event.clientY - rect.top;
+
+                if (this.clickCount === 0) {
+                    // 始点の設定
+                    this.startPoint = { x, y };
+                    this.clickCount = 1;
+                    this.drawBackground();
+                    this.drawPoint(x, y, '#FF6B6B', '開始');
+                    this.updateInfo('始点が設定されました。着地点をクリックしてください。');
+                } else if (this.clickCount === 1) {
+                    // 着地点の設定と弾道描画
+                    this.endPoint = { x, y };
+                    this.clickCount = 2;
+                    this.drawBackground();
+                    this.drawPoint(this.startPoint.x, this.startPoint.y, '#FF6B6B', '開始');
+                    this.drawPoint(x, y, '#4ECDC4', '着地');
+                    this.drawTrajectory();
+                    this.updateInfo();
+                }
+            }
+
+            drawBackground() {
+                // 背景をクリア
+                this.ctx.clearRect(0, 0, this.canvas.width, this.canvas.height);
+                
+                // 地面を描画
+                const groundHeight = 50;
+                this.ctx.fillStyle = '#8FBC8F';
+                this.ctx.fillRect(0, this.canvas.height - groundHeight, this.canvas.width, groundHeight);
+                
+                // 空を描画
+                const gradient = this.ctx.createLinearGradient(0, 0, 0, this.canvas.height - groundHeight);
+                gradient.addColorStop(0, '#87CEEB');
+                gradient.addColorStop(1, '#E0F6FF');
+                this.ctx.fillStyle = gradient;
+                this.ctx.fillRect(0, 0, this.canvas.width, this.canvas.height - groundHeight);
+                
+                // グリッド線を描画
+                this.drawGrid();
+            }
+
+            drawGrid() {
+                this.ctx.strokeStyle = 'rgba(0, 0, 0, 0.1)';
+                this.ctx.lineWidth = 1;
+                
+                // 縦線
+                for (let x = 0; x <= this.canvas.width; x += 50) {
+                    this.ctx.beginPath();
+                    this.ctx.moveTo(x, 0);
+                    this.ctx.lineTo(x, this.canvas.height);
+                    this.ctx.stroke();
+                }
+                
+                // 横線
+                for (let y = 0; y <= this.canvas.height; y += 50) {
+                    this.ctx.beginPath();
+                    this.ctx.moveTo(0, y);
+                    this.ctx.lineTo(this.canvas.width, y);
+                    this.ctx.stroke();
+                }
+            }
+
+            drawPoint(x, y, color, label) {
+                // 点を描画
+                this.ctx.fillStyle = color;
+                this.ctx.beginPath();
+                this.ctx.arc(x, y, 8, 0, 2 * Math.PI);
+                this.ctx.fill();
+                
+                // 外枠
+                this.ctx.strokeStyle = '#FFFFFF';
+                this.ctx.lineWidth = 2;
+                this.ctx.stroke();
+                
+                // ラベル
+                this.ctx.fillStyle = '#333333';
+                this.ctx.font = '12px Arial';
+                this.ctx.fillText(label, x + 12, y - 8);
+            }
+
+            drawTrajectory() {
+                if (!this.startPoint || !this.endPoint) return;
+
+                const start = this.startPoint;
+                const end = this.endPoint;
+                
+                // 弾道の計算パラメータ
+                const distance = Math.abs(end.x - start.x);
+                const height = start.y - end.y;
+                
+                // 最大高度を計算（放物線の頂点）
+                const maxHeight = Math.min(start.y, end.y) - Math.max(distance * 0.3, 50);
+                
+                // 弾道を描画
+                this.ctx.strokeStyle = '#FF4757';
+                this.ctx.lineWidth = 3;
+                this.ctx.beginPath();
+                
+                const steps = 100;
+                let firstPoint = true;
+                
+                for (let i = 0; i <= steps; i++) {
+                    const t = i / steps;
+                    
+                    // ベジェ曲線風の計算で自然な弾道を作成
+                    const x = start.x + (end.x - start.x) * t;
+                    const y = this.calculateTrajectoryY(start, end, maxHeight, t);
+                    
+                    if (firstPoint) {
+                        this.ctx.moveTo(x, y);
+                        firstPoint = false;
+                    } else {
+                        this.ctx.lineTo(x, y);
+                    }
+                }
+                
+                this.ctx.stroke();
+                
+                // 弾道に影を追加
+                this.ctx.strokeStyle = 'rgba(255, 71, 87, 0.3)';
+                this.ctx.lineWidth = 6;
+                this.ctx.stroke();
+            }
+
+            calculateTrajectoryY(start, end, maxHeight, t) {
+                // 放物線の式を使用: y = ax² + bx + c
+                // 3点を通る放物線: 始点、頂点(中間地点, 最大高度)、終点
+                
+                const midX = (start.x + end.x) / 2;
+                const midT = 0.5;
+                
+                // 放物線の係数を計算
+                const a = (start.y - 2 * maxHeight + end.y) / 2;
+                const b = (end.y - start.y) / 2 - a;
+                const c = start.y;
+                
+                // t=0で始点、t=0.5で最大高度、t=1で終点になるように調整
+                const parabolicT = t * 2; // 0-1を0-2にスケール
+                let y;
+                
+                if (t <= 0.5) {
+                    // 上昇部分
+                    const localT = t * 2; // 0-1
+                    y = start.y + (maxHeight - start.y) * (1 - Math.pow(1 - localT, 2));
+                } else {
+                    // 下降部分
+                    const localT = (t - 0.5) * 2; // 0-1
+                    y = maxHeight + (end.y - maxHeight) * Math.pow(localT, 2);
+                }
+                
+                return y;
+            }
+
+            clearTrajectory() {
+                this.drawBackground();
+                if (this.startPoint) {
+                    this.drawPoint(this.startPoint.x, this.startPoint.y, '#FF6B6B', '開始');
+                }
+                if (this.endPoint) {
+                    this.drawPoint(this.endPoint.x, this.endPoint.y, '#4ECDC4', '着地');
+                }
+            }
+
+            reset() {
+                this.startPoint = null;
+                this.endPoint = null;
+                this.clickCount = 0;
+                this.drawBackground();
+                this.updateInfo();
+            }
+
+            updateInfo(message = null) {
+                const infoPanel = document.getElementById('infoPanel');
+                
+                if (message) {
+                    infoPanel.innerHTML = `<div>📊 <strong>状態:</strong> ${message}</div>`;
+                    return;
+                }
+
+                if (this.startPoint && this.endPoint) {
+                    const distance = Math.abs(this.endPoint.x - this.startPoint.x);
+                    const heightDiff = this.startPoint.y - this.endPoint.y;
+                    const pixelToMeter = 2; // 1ピクセル = 2メートルと仮定
+                    
+                    infoPanel.innerHTML = `
+                        <div><strong>📊 弾道情報:</strong></div>
+                        <div>📏 水平距離: ${Math.round(distance * pixelToMeter)}m (${distance}px)</div>
+                        <div>📐 高低差: ${Math.round(heightDiff * pixelToMeter)}m (${heightDiff > 0 ? '上り' : '下り'})</div>
+                        <div>📍 始点: (${Math.round(this.startPoint.x)}, ${Math.round(this.startPoint.y)})</div>
+                        <div>🎯 着地点: (${Math.round(this.endPoint.x)}, ${Math.round(this.endPoint.y)})</div>
+                    `;
+                } else if (this.startPoint) {
+                    infoPanel.innerHTML = `<div>📊 <strong>状態:</strong> 始点設定完了。着地点をクリックしてください。</div>`;
+                } else {
+                    infoPanel.innerHTML = `<div>📊 <strong>弾道情報:</strong> 始点をクリックしてください</div>`;
+                }
+            }
+        }
+
+        // アプリケーションの初期化
+        document.addEventListener('DOMContentLoaded', () => {
+            new GolfTrajectoryTool();
+        });
+    </script>
+</body>
+</html>
